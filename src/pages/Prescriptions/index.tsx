@@ -2,15 +2,18 @@ import { useState, useEffect, useMemo } from 'react';
 import {
   Clock, CheckCircle2, XCircle, ArrowRightLeft, RefreshCw,
   ChevronDown, ChevronUp, User, Pill, Stethoscope, AlertTriangle,
-  Shield, Send, ThumbsUp, ThumbsDown
+  Shield, Send, ThumbsUp, ThumbsDown, X, Loader2, Gift, History,
+  Zap, AlertCircle, Coins, Lock
 } from 'lucide-react';
 import Card from '@/components/ui/Card';
 import Badge from '@/components/ui/Badge';
 import Button from '@/components/ui/Button';
 import Table from '@/components/ui/Table';
-import { useAppStore } from '@/store/useAppStore';
-import { relativeTime, formatDateTime } from '@/utils/format';
-import type { Prescription, Pharmacist } from '@/types';
+import Modal from '@/components/ui/Modal';
+import Alert from '@/components/ui/Alert';
+import { useAppStore, type ReviewResult } from '@/store/useAppStore';
+import { relativeTime, formatDateTime, formatCurrency } from '@/utils/format';
+import type { Prescription, Pharmacist, TransferRecord } from '@/types';
 
 type StatusFilter = 'all' | Prescription['status'];
 
@@ -31,24 +34,36 @@ const tabs: { key: StatusFilter; label: string }[] = [
   { key: 'transferred', label: '已转派' },
 ];
 
+const TIMEOUT_THRESHOLD_MINUTES = 5;
+
+function getMinutesAgo(isoString: string): number {
+  const now = new Date().getTime();
+  const submitted = new Date(isoString).getTime();
+  return (now - submitted) / (1000 * 60);
+}
+
 export default function PrescriptionsPage() {
   const {
     prescriptions,
     pharmacists,
     fetchPrescriptions,
     fetchPharmacists,
-    assignPrescription,
     reviewPrescription,
     transferPrescription,
     isPrescriptionsLoading,
+    lastReviewResult,
+    setLastReviewResult,
   } = useAppStore();
 
   const [activeTab, setActiveTab] = useState<StatusFilter>('all');
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [assigningId, setAssigningId] = useState<string | null>(null);
   const [rejectingId, setRejectingId] = useState<string | null>(null);
   const [rejectNote, setRejectNote] = useState('');
   const [lastRefresh, setLastRefresh] = useState<Date>(new Date());
+  const [approveModalOpen, setApproveModalOpen] = useState(false);
+  const [approveResult, setApproveResult] = useState<ReviewResult | null>(null);
+  const [shortageAlertId, setShortageAlertId] = useState<string | null>(null);
+  const [shortageDetails, setShortageDetails] = useState<any>(null);
 
   useEffect(() => {
     fetchPrescriptions();
@@ -81,17 +96,10 @@ export default function PrescriptionsPage() {
     return prescriptions.filter(p => p.status === activeTab);
   }, [prescriptions, activeTab]);
 
-  const onlinePharmacists = pharmacists.filter(p => p.isOnline);
-
   const handleRefresh = () => {
     fetchPrescriptions();
     fetchPharmacists();
     setLastRefresh(new Date());
-  };
-
-  const handleAssign = async (id: string, pharmacistId: string) => {
-    await assignPrescription(id, pharmacistId);
-    setAssigningId(null);
   };
 
   const handleTransfer = async (id: string) => {
@@ -99,7 +107,14 @@ export default function PrescriptionsPage() {
   };
 
   const handleApprove = async (id: string) => {
-    await reviewPrescription(id, 'approved');
+    const result = await reviewPrescription(id, 'approved');
+    if (result.success) {
+      setApproveResult(result);
+      setApproveModalOpen(true);
+    } else {
+      setShortageAlertId(id);
+      setShortageDetails(result.stockShortages);
+    }
   };
 
   const handleReject = async (id: string) => {
@@ -111,7 +126,42 @@ export default function PrescriptionsPage() {
 
   const toggleExpand = (id: string) => {
     setExpandedId(expandedId === id ? null : id);
+    if (expandedId === id) {
+      setShortageAlertId(null);
+      setShortageDetails(null);
+    }
   };
+
+  const TransferTimeline = ({ history }: { history: TransferRecord[] }) => (
+    <div className="mt-4 border-t border-gray-200 pt-4">
+      <h4 className="text-sm font-medium text-gray-900 mb-3 flex items-center gap-2">
+        <History className="w-4 h-4 text-gray-600" />
+        转派历史
+      </h4>
+      <div className="relative pl-4">
+        <div className="absolute left-1.5 top-1 bottom-1 w-0.5 bg-gray-200" />
+        {history.map((record, idx) => (
+          <div key={record.id} className="relative mb-4 last:mb-0">
+            <div className="absolute -left-[9px] top-1 w-3 h-3 rounded-full bg-primary-500 border-2 border-white shadow" />
+            <div className="bg-gray-50 rounded-lg p-3 border border-gray-200">
+              <div className="flex items-center gap-2 mb-1">
+                <ArrowRightLeft className="w-3.5 h-3.5 text-primary-600" />
+                <span className="text-sm font-medium text-gray-900">
+                  {record.fromPharmacistName || '系统'} → {record.toPharmacistName}
+                </span>
+                <Badge variant={record.reason === 'timeout' ? 'warning' : 'default'} size="sm">
+                  {record.reason === 'timeout' ? '超时转派' : '手动转派'}
+                </Badge>
+              </div>
+              <p className="text-xs text-gray-500">
+                {formatDateTime(record.transferredAt)} · {relativeTime(record.transferredAt)}
+              </p>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
 
   return (
     <div className="space-y-6">
@@ -222,6 +272,9 @@ export default function PrescriptionsPage() {
                 <Table.Cell header>处方号</Table.Cell>
                 <Table.Cell header>患者信息</Table.Cell>
                 <Table.Cell header>处方药品</Table.Cell>
+                <Table.Cell header>自动分配</Table.Cell>
+                <Table.Cell header>消费金额</Table.Cell>
+                <Table.Cell header>预计积分</Table.Cell>
                 <Table.Cell header>状态</Table.Cell>
                 <Table.Cell header>分配药师</Table.Cell>
                 <Table.Cell header>提交时间</Table.Cell>
@@ -234,8 +287,10 @@ export default function PrescriptionsPage() {
                 const config = statusConfig[prescription.status];
                 const StatusIcon = config.icon;
                 const isExpanded = expandedId === prescription.id;
-                const isAssigning = assigningId === prescription.id;
                 const isRejecting = rejectingId === prescription.id;
+                const isTimeoutRisk = prescription.status === 'reviewing'
+                  && getMinutesAgo(prescription.submittedAt) > TIMEOUT_THRESHOLD_MINUTES;
+                const showShortageAlert = shortageAlertId === prescription.id;
 
                 return (
                   <>
@@ -255,6 +310,7 @@ export default function PrescriptionsPage() {
                             <p className="text-sm font-medium text-gray-900">{prescription.patientName}</p>
                             <p className="text-xs text-gray-500">
                               {prescription.patientAge}岁 · {prescription.patientGender}
+                              {prescription.memberId && <span className="ml-1 text-primary-600">会员</span>}
                             </p>
                           </div>
                         </div>
@@ -266,10 +322,39 @@ export default function PrescriptionsPage() {
                         </div>
                       </Table.Cell>
                       <Table.Cell>
+                        {prescription.autoAssigned ? (
+                          <Badge variant="success" size="sm">
+                            <Zap className="w-3 h-3 mr-1" />
+                            系统自动
+                          </Badge>
+                        ) : (
+                          <Badge variant="default" size="sm">手动</Badge>
+                        )}
+                      </Table.Cell>
+                      <Table.Cell>
+                        <span className="text-sm font-medium text-gray-900">
+                          ¥{prescription.totalAmount.toFixed(2)}
+                        </span>
+                      </Table.Cell>
+                      <Table.Cell>
+                        <div className="flex items-center gap-1">
+                          <Coins className="w-3.5 h-3.5 text-amber-500" />
+                          <span className="text-sm font-medium text-amber-600">
+                            {prescription.earnedPoints}
+                          </span>
+                        </div>
+                      </Table.Cell>
+                      <Table.Cell>
                         <Badge variant={config.variant}>
                           <StatusIcon className="w-3 h-3 mr-1" />
                           {config.label}
                         </Badge>
+                        {isTimeoutRisk && (
+                          <div className="flex items-center gap-1 mt-1">
+                            <AlertTriangle className="w-3 h-3 text-amber-500" />
+                            <span className="text-xs text-amber-600 font-medium">即将超时</span>
+                          </div>
+                        )}
                         {prescription.status === 'approved' && (
                           <div className="flex items-center gap-1 mt-1 text-xs text-green-600">
                             <Shield className="w-3 h-3" />
@@ -284,8 +369,10 @@ export default function PrescriptionsPage() {
                         )}
                       </Table.Cell>
                       <Table.Cell>
-                        {prescription.assignedPharmacistName || (
-                          <span className="text-gray-400 text-sm">未分配</span>
+                        {prescription.assignedPharmacistName ? (
+                          <span className="text-sm text-gray-700">{prescription.assignedPharmacistName}</span>
+                        ) : (
+                          <span className="text-gray-400 text-sm">-</span>
                         )}
                       </Table.Cell>
                       <Table.Cell>
@@ -307,30 +394,10 @@ export default function PrescriptionsPage() {
                       <Table.Cell>
                         {prescription.status === 'pending' && (
                           <div className="flex items-center gap-2">
-                            {isAssigning ? (
-                              <div className="flex items-center gap-1">
-                                <select
-                                  className="text-sm border border-gray-300 rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-primary-500"
-                                  onChange={(e) => e.target.value && handleAssign(prescription.id, e.target.value)}
-                                  defaultValue=""
-                                >
-                                  <option value="">选择药师</option>
-                                  {onlinePharmacists.map(p => (
-                                    <option key={p.id} value={p.id}>{p.name} ({p.currentLoad}/{p.maxLoad})</option>
-                                  ))}
-                                </select>
-                                <Button size="sm" variant="ghost" onClick={() => setAssigningId(null)}>取消</Button>
-                              </div>
-                            ) : (
-                              <>
-                                <Button size="sm" variant="primary" icon={<Send className="w-3.5 h-3.5" />} onClick={() => setAssigningId(prescription.id)}>
-                                  分配药师
-                                </Button>
-                                <Button size="sm" variant="outline" icon={<ArrowRightLeft className="w-3.5 h-3.5" />} onClick={() => handleTransfer(prescription.id)}>
-                                  自动转派
-                                </Button>
-                              </>
-                            )}
+                            <Badge variant="info" size="sm">
+                              <Loader2 className="w-3 h-3 mr-1 animate-spin" />
+                              等待系统自动分配...
+                            </Badge>
                           </div>
                         )}
                         {prescription.status === 'reviewing' && (
@@ -359,6 +426,11 @@ export default function PrescriptionsPage() {
                                 <Button size="sm" variant="danger" icon={<ThumbsDown className="w-3.5 h-3.5" />} onClick={() => setRejectingId(prescription.id)}>
                                   驳回
                                 </Button>
+                                {isTimeoutRisk && (
+                                  <Button size="sm" variant="warning" icon={<ArrowRightLeft className="w-3.5 h-3.5" />} onClick={() => handleTransfer(prescription.id)}>
+                                    立即转派
+                                  </Button>
+                                )}
                               </>
                             )}
                           </div>
@@ -370,25 +442,57 @@ export default function PrescriptionsPage() {
                     </Table.Row>
                     {isExpanded && (
                       <Table.Row key={`${prescription.id}-detail`} hover={false}>
-                        <Table.Cell colSpan={9} className="bg-gray-50">
-                          <div className="py-3 px-2">
-                            <h4 className="text-sm font-medium text-gray-900 mb-3 flex items-center gap-2">
-                              <Pill className="w-4 h-4 text-gray-600" />
-                              药品明细
-                            </h4>
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                              {prescription.drugs.map((drug, idx) => (
-                                <div key={idx} className="p-3 bg-white rounded-lg border border-gray-200">
-                                  <div className="flex items-start justify-between">
-                                    <div>
-                                      <p className="text-sm font-medium text-gray-900">{drug.drugName}</p>
-                                      <p className="text-xs text-gray-500 mt-1">数量：{drug.quantity}</p>
-                                    </div>
-                                    <Badge variant="info">{drug.dosage}</Badge>
-                                  </div>
+                        <Table.Cell colSpan={12} className="bg-gray-50">
+                          <div className="py-3 px-2 space-y-4">
+                            {showShortageAlert && shortageDetails && (
+                              <Alert variant="danger" icon={<AlertCircle className="w-4 h-4" />}>
+                                <div>
+                                  <p className="font-medium mb-2">库存不足，无法审核通过：</p>
+                                  <table className="w-full text-sm">
+                                    <thead>
+                                      <tr className="border-b border-red-200">
+                                        <th className="text-left py-1 pr-4">药品名称</th>
+                                        <th className="text-right py-1 pr-4">需求量</th>
+                                        <th className="text-right py-1 pr-4">可用库存</th>
+                                        <th className="text-right py-1">缺少数</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      {shortageDetails.map((s: any, idx: number) => (
+                                        <tr key={idx} className="border-b border-red-100">
+                                          <td className="py-1 pr-4">{s.drugName}</td>
+                                          <td className="text-right py-1 pr-4">{s.requested}</td>
+                                          <td className="text-right py-1 pr-4 text-amber-600">{s.available}</td>
+                                          <td className="text-right py-1 text-red-600 font-medium">-{s.shortage}</td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
                                 </div>
-                              ))}
+                              </Alert>
+                            )}
+                            <div>
+                              <h4 className="text-sm font-medium text-gray-900 mb-3 flex items-center gap-2">
+                                <Pill className="w-4 h-4 text-gray-600" />
+                                药品明细
+                              </h4>
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                {prescription.drugs.map((drug, idx) => (
+                                  <div key={idx} className="p-3 bg-white rounded-lg border border-gray-200">
+                                    <div className="flex items-start justify-between">
+                                      <div>
+                                        <p className="text-sm font-medium text-gray-900">{drug.drugName}</p>
+                                        <p className="text-xs text-gray-500 mt-1">数量：{drug.quantity}</p>
+                                      </div>
+                                      <Badge variant="info">{drug.dosage}</Badge>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
                             </div>
+                            {prescription.transferHistory.length > 0 && (
+                              <TransferTimeline history={prescription.transferHistory} />
+                            )}
                           </div>
                         </Table.Cell>
                       </Table.Row>
@@ -411,6 +515,96 @@ export default function PrescriptionsPage() {
           )}
         </Card.Body>
       </Card>
+
+      <Modal
+        open={approveModalOpen}
+        onClose={() => { setApproveModalOpen(false); setApproveResult(null); setLastReviewResult(null); }}
+        size="md"
+      >
+        <div className="flex items-center justify-between mb-4">
+          <h3 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
+            <CheckCircle2 className="w-5 h-5 text-green-500" />
+            处方审核成功
+          </h3>
+          <button
+            onClick={() => { setApproveModalOpen(false); setApproveResult(null); setLastReviewResult(null); }}
+            className="text-gray-400 hover:text-gray-600"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="space-y-4">
+          {approveResult?.lockedDetails && approveResult.lockedDetails.length > 0 && (
+            <div className="p-4 bg-green-50 rounded-lg border border-green-200">
+              <h4 className="text-sm font-medium text-green-800 mb-3 flex items-center gap-2">
+                <Lock className="w-4 h-4" />
+                库存锁定明细
+              </h4>
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-green-200">
+                    <th className="text-left py-2 pr-4 text-green-700">药品名称</th>
+                    <th className="text-right py-2 text-green-700">锁定数量</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {approveResult.lockedDetails.map((item, idx) => (
+                    <tr key={idx} className="border-b border-green-100 last:border-0">
+                      <td className="py-2 pr-4 text-green-900">{item.drugName}</td>
+                      <td className="text-right py-2 text-green-900 font-medium">{item.quantity}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {approveResult?.pointsInfo && (
+            <div className="p-4 bg-amber-50 rounded-lg border border-amber-200">
+              <h4 className="text-sm font-medium text-amber-800 mb-3 flex items-center gap-2">
+                <Gift className="w-4 h-4" />
+                会员积分累计
+              </h4>
+              <div className="space-y-2">
+                <div className="flex justify-between text-sm">
+                  <span className="text-amber-700">会员</span>
+                  <span className="font-medium text-amber-900">{approveResult.pointsInfo.memberName}</span>
+                </div>
+                <div className="flex justify-between text-sm">
+                  <span className="text-amber-700">本次获得</span>
+                  <span className="font-medium text-amber-600 flex items-center gap-1">
+                    <Coins className="w-3.5 h-3.5" />
+                    +{approveResult.pointsInfo.earnedPoints} 积分
+                  </span>
+                </div>
+                <div className="flex justify-between text-sm pt-2 border-t border-amber-200">
+                  <span className="text-amber-700">累计积分</span>
+                  <span className="font-semibold text-amber-900 flex items-center gap-1">
+                    <Coins className="w-4 h-4" />
+                    {approveResult.pointsInfo.totalPoints} 积分
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {!approveResult?.pointsInfo && (
+            <div className="p-3 bg-gray-50 rounded-lg text-sm text-gray-500 text-center">
+              该处方无关联会员，未生成积分累计
+            </div>
+          )}
+        </div>
+
+        <div className="mt-6 flex justify-end">
+          <Button
+            variant="primary"
+            onClick={() => { setApproveModalOpen(false); setApproveResult(null); setLastReviewResult(null); }}
+          >
+            确定
+          </Button>
+        </div>
+      </Modal>
     </div>
   );
 }

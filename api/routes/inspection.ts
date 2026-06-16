@@ -1,6 +1,6 @@
 import express from 'express';
 import { mockInspectionTasks, mockStores } from '../src/mock/data.js';
-import type { InspectionTask, InspectionFinding } from '../../shared/types.js';
+import type { InspectionTask, InspectionFinding, CheckRecord } from '../../shared/types.js';
 
 const router = express.Router();
 
@@ -21,8 +21,40 @@ router.get('/tasks', (req, res) => {
   res.json({ success: true, data: tasks });
 });
 
+router.post('/tasks/:id/checkrecords', (req, res) => {
+  const { id } = req.params;
+  const { type, drugId, drugName, value, isNormal, remark } = req.body;
+
+  const task = mockInspectionTasks.find(t => t.id === id);
+  if (!task) {
+    return res.status(404).json({ success: false, error: '巡店任务不存在' });
+  }
+
+  const newRecord: CheckRecord = {
+    id: 'CR' + String(Date.now()).slice(-6),
+    type,
+    drugId,
+    drugName,
+    value,
+    isNormal,
+    remark,
+    checkedAt: new Date().toISOString(),
+  };
+
+  task.checkRecords.push(newRecord);
+  if (task.status === 'pending') {
+    task.status = 'in_progress';
+  }
+
+  res.json({
+    success: true,
+    data: newRecord,
+    message: '检查记录已添加',
+  });
+});
+
 router.post('/findings', (req, res) => {
-  const { taskId, type, description, rectificationDeadline } = req.body;
+  const { taskId, type, description, rectificationDeadline, photos = [] } = req.body;
 
   const task = mockInspectionTasks.find(t => t.id === taskId);
   if (!task) {
@@ -34,10 +66,12 @@ router.post('/findings', (req, res) => {
     taskId,
     type,
     description,
-    photos: [],
+    photos,
     rectificationDeadline,
     rectificationStatus: 'pending',
     rectificationNote: null,
+    reportedAt: new Date().toISOString(),
+    reporterName: '督导员甲',
   };
 
   task.findings.push(newFinding);

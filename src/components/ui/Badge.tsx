@@ -4,10 +4,11 @@ import { cn } from '@/lib/utils';
 interface BadgeProps {
   children: ReactNode;
   variant?: 'default' | 'success' | 'warning' | 'danger' | 'info' | 'critical';
+  size?: 'sm' | 'md';
   className?: string;
 }
 
-export default function Badge({ children, variant = 'default', className }: BadgeProps) {
+export default function Badge({ children, variant = 'default', size = 'sm', className }: BadgeProps) {
   const variants = {
     default: 'bg-gray-100 text-gray-700',
     success: 'bg-green-100 text-green-700',
@@ -17,10 +18,16 @@ export default function Badge({ children, variant = 'default', className }: Badg
     critical: 'bg-red-600 text-white',
   };
 
+  const sizes = {
+    sm: 'px-2.5 py-0.5 text-xs',
+    md: 'px-3 py-1 text-sm',
+  };
+
   return (
     <span className={cn(
-      'inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-medium',
+      'inline-flex items-center rounded-md font-medium',
       variants[variant],
+      sizes[size],
       className
     )}>
       {children}

@@ -36,9 +36,39 @@ function ExpiryBadge({ expiryDate }: { expiryDate: string }) {
   return <Badge variant={variant}>{label}</Badge>;
 }
 
+function ReplenishmentStatusBadge({ drugId, storeId, availableStock, safetyStock, replenishmentOrders }: {
+  drugId: string;
+  storeId: string;
+  availableStock: number;
+  safetyStock: number;
+  replenishmentOrders: ReturnType<typeof useAppStore.getState>['replenishmentOrders'];
+}) {
+  const pendingOrder = replenishmentOrders.find(o =>
+    o.storeId === storeId &&
+    (o.status === 'draft' || o.status === 'submitted') &&
+    o.items.some(i => i.drugId === drugId)
+  );
+  const approvedOrder = replenishmentOrders.find(o =>
+    o.storeId === storeId &&
+    o.status === 'approved' &&
+    o.items.some(i => i.drugId === drugId)
+  );
+
+  if (pendingOrder) {
+    return <Badge variant="warning">补货待审批</Badge>;
+  }
+  if (approvedOrder) {
+    return <Badge variant="info">补货已批准</Badge>;
+  }
+  if (availableStock < safetyStock) {
+    return <Badge variant="danger">库存不足</Badge>;
+  }
+  return <Badge variant="success">库存正常</Badge>;
+}
+
 export default function DrugsPage() {
   const {
-    drugs, stores, fetchDrugs, warehouseDrug, isDrugsLoading, fetchStores
+    drugs, stores, replenishmentOrders, fetchDrugs, warehouseDrug, isDrugsLoading, fetchStores, fetchReplenishmentOrders
   } = useAppStore();
 
   const [activeTab, setActiveTab] = useState<TabKey>('inventory');
@@ -64,7 +94,8 @@ export default function DrugsPage() {
   useEffect(() => {
     fetchDrugs();
     fetchStores();
-  }, [fetchDrugs, fetchStores]);
+    fetchReplenishmentOrders();
+  }, [fetchDrugs, fetchStores, fetchReplenishmentOrders]);
 
   const filteredDrugs = useMemo(() => {
     let list = [...drugs];
@@ -179,26 +210,34 @@ export default function DrugsPage() {
               <Table.Cell header>批号</Table.Cell>
               <Table.Cell header>生产日期</Table.Cell>
               <Table.Cell header>有效期至</Table.Cell>
-              <Table.Cell header>库存数量</Table.Cell>
+              <Table.Cell header>总库存</Table.Cell>
+              <Table.Cell header>锁定库存</Table.Cell>
+              <Table.Cell header>可用库存</Table.Cell>
               <Table.Cell header>安全库存</Table.Cell>
               <Table.Cell header>单价</Table.Cell>
               <Table.Cell header>所属门店</Table.Cell>
               <Table.Cell header>效期状态</Table.Cell>
+              <Table.Cell header>补货状态</Table.Cell>
             </Table.Row>
           </Table.Head>
           <Table.Body>
             {isDrugsLoading ? (
               <Table.Row hover={false}>
-                <Table.Cell className="text-center py-8 text-gray-400" colSpan={11}>加载中...</Table.Cell>
+                <Table.Cell className="text-center py-8 text-gray-400" colSpan={14}>加载中...</Table.Cell>
               </Table.Row>
             ) : filteredDrugs.length === 0 ? (
               <Table.Row hover={false}>
-                <Table.Cell className="text-center py-8 text-gray-400" colSpan={11}>暂无数据</Table.Cell>
+                <Table.Cell className="text-center py-8 text-gray-400" colSpan={14}>暂无数据</Table.Cell>
               </Table.Row>
             ) : filteredDrugs.map((d: Drug) => {
               const level = getExpiryLevel(d.expiryDate);
-              const rowClass = expiryRowBg[level] || '';
-              const lowStock = d.stock <= d.safetyStock;
+              const lockedStock = d.lockedStock || 0;
+              const availableStock = d.stock - lockedStock;
+              const lowAvailableStock = availableStock < d.safetyStock;
+              let rowClass = expiryRowBg[level] || '';
+              if (lowAvailableStock) {
+                rowClass = rowClass ? `${rowClass} bg-red-50` : 'bg-red-50';
+              }
               return (
                 <Table.Row key={d.id} className={rowClass}>
                   <Table.Cell className="font-medium text-gray-900">
@@ -214,8 +253,18 @@ export default function DrugsPage() {
                   <Table.Cell>{formatDate(d.productionDate)}</Table.Cell>
                   <Table.Cell>{formatDate(d.expiryDate)}</Table.Cell>
                   <Table.Cell>
-                    <span className={lowStock ? 'text-red-600 font-semibold' : ''}>
-                      {d.stock}
+                    <span className="font-medium">{d.stock}</span>
+                  </Table.Cell>
+                  <Table.Cell>
+                    {lockedStock > 0 ? (
+                      <Badge variant="danger">{lockedStock}</Badge>
+                    ) : (
+                      <span className="text-gray-400">0</span>
+                    )}
+                  </Table.Cell>
+                  <Table.Cell>
+                    <span className={`text-lg font-bold ${lowAvailableStock ? 'text-red-600' : 'text-gray-900'}`}>
+                      {availableStock}
                     </span>
                   </Table.Cell>
                   <Table.Cell>{d.safetyStock}</Table.Cell>
@@ -228,6 +277,15 @@ export default function DrugsPage() {
                   </Table.Cell>
                   <Table.Cell>
                     <ExpiryBadge expiryDate={d.expiryDate} />
+                  </Table.Cell>
+                  <Table.Cell>
+                    <ReplenishmentStatusBadge
+                      drugId={d.id}
+                      storeId={d.storeId}
+                      availableStock={availableStock}
+                      safetyStock={d.safetyStock}
+                      replenishmentOrders={replenishmentOrders}
+                    />
                   </Table.Cell>
                 </Table.Row>
               );
@@ -295,19 +353,28 @@ export default function DrugsPage() {
                 <Table.Cell header>规格</Table.Cell>
                 <Table.Cell header>批号</Table.Cell>
                 <Table.Cell header>有效期至</Table.Cell>
-                <Table.Cell header>库存</Table.Cell>
+                <Table.Cell header>总库存</Table.Cell>
+                <Table.Cell header>锁定库存</Table.Cell>
+                <Table.Cell header>可用库存</Table.Cell>
                 <Table.Cell header>所属门店</Table.Cell>
-                <Table.Cell header>状态</Table.Cell>
+                <Table.Cell header>效期状态</Table.Cell>
+                <Table.Cell header>补货状态</Table.Cell>
               </Table.Row>
             </Table.Head>
             <Table.Body>
               {expiryDrugs.length === 0 ? (
                 <Table.Row hover={false}>
-                  <Table.Cell className="text-center py-8 text-gray-400" colSpan={8}>暂无近效期药品</Table.Cell>
+                  <Table.Cell className="text-center py-8 text-gray-400" colSpan={11}>暂无近效期药品</Table.Cell>
                 </Table.Row>
               ) : expiryDrugs.map((d: Drug) => {
                 const level = getExpiryLevel(d.expiryDate);
-                const rowClass = expiryRowBg[level] || '';
+                const lockedStock = d.lockedStock || 0;
+                const availableStock = d.stock - lockedStock;
+                const lowAvailableStock = availableStock < d.safetyStock;
+                let rowClass = expiryRowBg[level] || '';
+                if (lowAvailableStock) {
+                  rowClass = rowClass ? `${rowClass} bg-red-50` : 'bg-red-50';
+                }
                 const days = daysUntil(d.expiryDate);
                 return (
                   <Table.Row key={d.id} className={rowClass}>
@@ -320,7 +387,21 @@ export default function DrugsPage() {
                     <Table.Cell>{d.spec}</Table.Cell>
                     <Table.Cell className="font-mono text-xs">{d.batchNo}</Table.Cell>
                     <Table.Cell>{formatDate(d.expiryDate)}</Table.Cell>
-                    <Table.Cell>{d.stock}</Table.Cell>
+                    <Table.Cell>
+                      <span className="font-medium">{d.stock}</span>
+                    </Table.Cell>
+                    <Table.Cell>
+                      {lockedStock > 0 ? (
+                        <Badge variant="danger">{lockedStock}</Badge>
+                      ) : (
+                        <span className="text-gray-400">0</span>
+                      )}
+                    </Table.Cell>
+                    <Table.Cell>
+                      <span className={`text-lg font-bold ${lowAvailableStock ? 'text-red-600' : 'text-gray-900'}`}>
+                        {availableStock}
+                      </span>
+                    </Table.Cell>
                     <Table.Cell>
                       <div className="flex items-center gap-1">
                         <StoreIcon className="w-3 h-3 text-gray-400" />
@@ -329,6 +410,15 @@ export default function DrugsPage() {
                     </Table.Cell>
                     <Table.Cell>
                       <ExpiryBadge expiryDate={d.expiryDate} />
+                    </Table.Cell>
+                    <Table.Cell>
+                      <ReplenishmentStatusBadge
+                        drugId={d.id}
+                        storeId={d.storeId}
+                        availableStock={availableStock}
+                        safetyStock={d.safetyStock}
+                        replenishmentOrders={replenishmentOrders}
+                      />
                     </Table.Cell>
                   </Table.Row>
                 );
