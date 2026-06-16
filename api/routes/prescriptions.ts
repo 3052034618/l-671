@@ -162,7 +162,16 @@ router.put('/:id/review', (req, res) => {
       return res.status(400).json({
         success: false,
         error: '库存不足',
-        stockShortages,
+        data: {
+          success: false,
+          stockShortages: stockShortages.map(s => ({
+            drugId: '',
+            drugName: s.drugName,
+            requestedQty: s.requested,
+            availableQty: s.available,
+            shortage: s.shortage,
+          })),
+        },
       });
     }
 
@@ -215,11 +224,20 @@ router.put('/:id/review', (req, res) => {
       }
     }
 
+    const reviewResult = {
+      success: true,
+      prescription: enrichPrescription(prescription),
+      lockedDetails: lockedDetails.map(ld => ({ drugName: ld.drugName, quantity: ld.quantity })),
+      pointsInfo: pointsInfo ? {
+        memberName: pointsInfo.memberName,
+        earnedPoints: pointsInfo.earnedPoints,
+        totalPoints: pointsInfo.totalPoints,
+      } : null,
+    };
+
     return res.json({
       success: true,
-      data: enrichPrescription(prescription),
-      lockedDetails,
-      pointsInfo,
+      data: reviewResult,
       message: '处方审核通过，库存已锁定',
     });
   } else {

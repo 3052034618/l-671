@@ -155,6 +155,29 @@ export const mockPrescriptions: Prescription[] = [
     p.earnedPoints = calcEarnedPoints(p.totalAmount);
     return p;
   })(),
+  (() => {
+    const p: Prescription = {
+      id: 'RX006', patientName: '周八', patientAge: 70, patientGender: '男', memberId: 'M002',
+      drugs: [
+        { drugId: 'D012', drugName: '复方甘草片', quantity: 30, dosage: '每日3次，每次4片' },
+        { drugId: 'D007', drugName: '二甲双胍片', quantity: 20, dosage: '每日2次，每次2片' },
+      ],
+      status: 'reviewing', assignedPharmacistId: null, autoAssigned: false, transferHistory: [],
+      submittedAt: minutesAgo(2), reviewedAt: null, reviewNote: null, storeId: 'S004',
+      totalAmount: 0, earnedPoints: 0,
+    };
+    const pharmacist = findLeastBusyOnlinePharmacist();
+    if (pharmacist) {
+      p.assignedPharmacistId = pharmacist.id;
+      p.assignedPharmacistName = pharmacist.name;
+      p.autoAssigned = true;
+      p.status = 'reviewing';
+      pharmacist.currentLoad++;
+    }
+    p.totalAmount = calcPrescriptionAmount(p);
+    p.earnedPoints = calcEarnedPoints(p.totalAmount);
+    return p;
+  })(),
 ];
 
 function generateInitialPointsHistory(memberId: string, currentPoints: number): PointsHistoryItem[] {

@@ -145,7 +145,7 @@ export default function ReplenishmentPage() {
 
   const handleApprove = async () => {
     if (!approvingId) return;
-    const items = approvedItems.map(({ approvedQty }) => ({ approvedQty }));
+    const items = approvedItems.map(({ drugId, approvedQty }) => ({ drugId, approvedQty }));
     await approveReplenishment(approvingId, true, undefined, items);
     setApprovingId(null);
     setApprovedItems([]);
@@ -164,7 +164,11 @@ export default function ReplenishmentPage() {
     setBatchApproving(true);
     try {
       for (const id of selectedIds) {
-        await approveReplenishment(id, true);
+        const order = replenishmentOrders.find(o => o.id === id);
+        if (order) {
+          const items = order.items.map(item => ({ drugId: item.drugId, approvedQty: item.requestedQty }));
+          await approveReplenishment(id, true, undefined, items);
+        }
       }
     } finally {
       setBatchApproving(false);

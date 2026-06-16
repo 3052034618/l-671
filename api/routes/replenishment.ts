@@ -84,7 +84,7 @@ router.put('/:id/approve', (req, res) => {
     order.items = order.items.map((item) => {
       const approvedQty = approvedQtyMap.has(item.drugId)
         ? approvedQtyMap.get(item.drugId)!
-        : item.requestedQty;
+        : null;
       return {
         ...item,
         approvedQty,
@@ -95,9 +95,11 @@ router.put('/:id/approve', (req, res) => {
     order.items.forEach(item => {
       const qty = item.approvedQty ?? 0;
       totalApprovedQty += qty;
-      const drug = mockDrugs.find(d => d.storeId === order.storeId && d.id === item.drugId);
-      if (drug) {
-        drug.stock += qty;
+      if (qty > 0) {
+        const drug = mockDrugs.find(d => d.storeId === order.storeId && d.id === item.drugId);
+        if (drug) {
+          drug.stock += qty;
+        }
       }
     });
 

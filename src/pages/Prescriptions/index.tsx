@@ -461,8 +461,8 @@ export default function PrescriptionsPage() {
                                       {shortageDetails.map((s: any, idx: number) => (
                                         <tr key={idx} className="border-b border-red-100">
                                           <td className="py-1 pr-4">{s.drugName}</td>
-                                          <td className="text-right py-1 pr-4">{s.requested}</td>
-                                          <td className="text-right py-1 pr-4 text-amber-600">{s.available}</td>
+                                          <td className="text-right py-1 pr-4">{s.requestedQty}</td>
+                                          <td className="text-right py-1 pr-4 text-amber-600">{s.availableQty}</td>
                                           <td className="text-right py-1 text-red-600 font-medium">-{s.shortage}</td>
                                         </tr>
                                       ))}
